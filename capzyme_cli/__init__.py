@@ -14,12 +14,17 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == 'report':
         sys.argv = [str(root / 'workflow/scripts/run_report.py'), *sys.argv[2:]]
         script = root / 'workflow/scripts/run_report.py'
+    elif len(sys.argv) > 1 and sys.argv[1] == 'fusion':
+        script = root / 'workflow/scripts/fusion.py'
+        sys.argv = [str(script), *sys.argv[2:]]
+        sys.path.insert(0, str(script.parent))
     elif len(sys.argv) > 1 and sys.argv[1] == 'workflow':
         sys.argv = [str(root / 'capzyme.py'), *sys.argv[2:]]
         script = root / 'capzyme.py'
     elif len(sys.argv) == 1 or sys.argv[1] in ('-h', '--help'):
         print('CapZyme-DAD: Data Analysis and Display for CapZyme-seq\n\n'
               'Commands: count, bigwig, trim, rna-align, genome-align, collapse, index-record, report\n'
+              'Fusion analysis: fusion {sites,align,extract,count,map,report}\n'
               'Optional coordinator: workflow {doctor,example,check,preview,run}\n'
               'Use capzyme COMMAND --help for inputs, options and outputs.')
         return

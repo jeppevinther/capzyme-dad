@@ -1,0 +1,55 @@
+read_id	cohort	true_donor_length	true_anchor_length	read_length	reported_cigar	observed_anchor_length	mapq	alignment_score	qc_reason	donor_extracted_exactly	recovered_c32_a15_q20	recovered_c24_a15_q20
+l75_56_0	fixed_75	56	19	75	56S19M	19	22	38	short_anchor	1	1	1
+l75_56_1	fixed_75	56	19	75	56S19M	19	22	38	short_anchor	1	1	1
+l75_56_2	fixed_75	56	19	75	56S19M	19	22	38	short_anchor	1	1	1
+l75_56_3	fixed_75	56	19	75	56S19M	19	22	38	short_anchor	1	1	1
+l75_56_4	fixed_75	56	19	75	56S19M	19	22	38	short_anchor	1	1	1
+l75_56_5	fixed_75	56	19	75	56S19M	19	22	38	short_anchor	1	1	1
+l75_57_0	fixed_75	57	18	75	57S18M	18	22	36	short_anchor	1	1	1
+l75_57_1	fixed_75	57	18	75	57S18M	18	22	36	short_anchor	1	1	1
+l75_57_2	fixed_75	57	18	75	57S18M	18	22	36	short_anchor	1	1	1
+l75_57_3	fixed_75	57	18	75	57S18M	18	22	36	short_anchor	1	1	1
+l75_57_4	fixed_75	57	18	75	57S18M	18	22	36	short_anchor	1	1	1
+l75_57_5	fixed_75	57	18	75	57S18M	18	22	36	short_anchor	1	1	1
+l75_58_0	fixed_75	58	17	75	58S17M	17	22	34	short_anchor	1	1	1
+l75_58_1	fixed_75	58	17	75	58S17M	17	22	34	short_anchor	1	1	1
+l75_58_2	fixed_75	58	17	75	58S17M	17	22	34	short_anchor	1	1	1
+l75_58_3	fixed_75	58	17	75	58S17M	17	22	34	short_anchor	1	1	1
+l75_58_4	fixed_75	58	17	75	58S17M	17	22	34	short_anchor	1	1	1
+l75_58_5	fixed_75	58	17	75	58S17M	17	22	34	short_anchor	1	1	1
+l75_59_0	fixed_75	59	16	75	59S16M	16	22	32	short_anchor	1	1	1
+l75_59_1	fixed_75	59	16	75	59S16M	16	22	32	short_anchor	1	1	1
+l75_59_2	fixed_75	59	16	75	59S16M	16	22	32	short_anchor	1	1	1
+l75_59_3	fixed_75	59	16	75	59S16M	16	22	32	short_anchor	1	1	1
+l75_59_4	fixed_75	59	16	75	59S16M	16	22	32	short_anchor	1	1	1
+l75_59_5	fixed_75	59	16	75	59S16M	16	22	32	short_anchor	1	1	1
+l75_60_0	fixed_75	60	15	75					unmapped	0	0	1
+l75_60_1	fixed_75	60	15	75					unmapped	0	0	1
+l75_60_2	fixed_75	60	15	75					unmapped	0	0	1
+l75_60_3	fixed_75	60	15	75					unmapped	0	0	1
+l75_60_4	fixed_75	60	15	75					unmapped	0	0	1
+l75_60_5	fixed_75	60	15	75					unmapped	0	0	1
+l76_57_0	fixed_76	57	19	76	57S19M	19	22	38	short_anchor	1	1	1
+l76_57_1	fixed_76	57	19	76	57S19M	19	22	38	short_anchor	1	1	1
+l76_57_2	fixed_76	57	19	76	57S19M	19	22	38	short_anchor	1	1	1
+l76_57_3	fixed_76	57	19	76	57S19M	19	22	38	short_anchor	1	1	1
+l76_57_4	fixed_76	57	19	76	57S19M	19	22	38	short_anchor	1	1	1
+l76_57_5	fixed_76	57	19	76	57S19M	19	22	38	short_anchor	1	1	1
+l76_58_0	fixed_76	58	18	76	58S18M	18	22	36	short_anchor	1	1	1
+l76_58_1	fixed_76	58	18	76	58S18M	18	22	36	short_anchor	1	1	1
+l76_58_2	fixed_76	58	18	76	58S18M	18	22	36	short_anchor	1	1	1
+l76_58_3	fixed_76	58	18	76	58S18M	18	22	36	short_anchor	1	1	1
+l76_58_4	fixed_76	58	18	76	58S18M	18	22	36	short_anchor	1	1	1
+l76_58_5	fixed_76	58	18	76	58S18M	18	22	36	short_anchor	1	1	1
+l76_59_0	fixed_76	59	17	76	59S17M	17	22	34	short_anchor	1	1	1
+l76_59_1	fixed_76	59	17	76	59S17M	17	22	34	short_anchor	1	1	1
+l76_59_2	fixed_76	59	17	76	59S17M	17	22	34	short_anchor	1	1	1
+l76_59_3	fixed_76	59	17	76	59S17M	17	22	34	short_anchor	1	1	1
+l76_59_4	fixed_76	59	17	76	59S17M	17	22	34	short_anchor	1	1	1
+l76_59_5	fixed_76	59	17	76	59S17M	17	22	34	short_anchor	1	1	1
+l76_60_0	fixed_76	60	16	76	60S16M	16	22	32	short_anchor	1	1	1
+l76_60_1	fixed_76	60	16	76	60S16M	16	22	32	short_anchor	1	1	1
+l76_60_2	fixed_76	60	16	76	60S16M	16	22	32	short_anchor	1	1	1
+l76_60_3	fixed_76	60	16	76	60S16M	16	22	32	short_anchor	1	1	1
+l76_60_4	fixed_76	60	16	76	60S16M	16	22	32	short_anchor	1	1	1
+l76_60_5	fixed_76	60	16	76	60S16M	16	22	32	short_anchor	1	1	1
