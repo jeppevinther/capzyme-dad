@@ -1,0 +1,53 @@
+name: Synthetic regression
+
+'on':
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-file: environment.yaml
+          create-args: >-
+            --strict-channel-priority
+            psutil
+            bioconductor-deseq2
+          cache-environment: true
+      - name: Build and install the wheel
+        run: |
+          python -m pip wheel --no-build-isolation --no-deps --wheel-dir "$RUNNER_TEMP/dist" .
+          python -m pip install --no-index --no-deps "$RUNNER_TEMP"/dist/*.whl
+          python -m pip check
+      - name: Run native and optional synthetic regressions
+        run: |
+          Rscript --vanilla -e 'stopifnot(requireNamespace("DESeq2", quietly=TRUE))'
+          python -c 'import psutil'
+          python -m unittest discover -s tests -v
+      - name: Verify clean wheel reference commands and the conventional workflow
+        run: |
+          python -m venv "$RUNNER_TEMP/minimal"
+          "$RUNNER_TEMP/minimal/bin/python" -m pip install --no-index --no-deps "$RUNNER_TEMP"/dist/*.whl
+          "$RUNNER_TEMP/minimal/bin/python" -m pip check
+          version=$(python -c 'from importlib.metadata import version; print(version("capzyme-dad"))')
+          export CAPZYME_INSTALLED_BASE="$RUNNER_TEMP/minimal/bin/capzyme"
+          python -m unittest discover -s tests -p test_cellular_reference.py -v
+          cd "$RUNNER_TEMP"
+          test "$("$CAPZYME_INSTALLED_BASE" --version)" = "capzyme $version"
+          "$CAPZYME_INSTALLED_BASE" fusion --help
+          "$CAPZYME_INSTALLED_BASE" reference --help
+          capzyme workflow example --directory conventional-wheel-example --with-bigwigs
+          capzyme workflow run --config conventional-wheel-example/config.yaml
+          cmp conventional-wheel-example/expected.tsv conventional-wheel-example/run/counts/5ends.raw.tsv

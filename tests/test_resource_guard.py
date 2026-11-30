@@ -6,7 +6,9 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'workflow/scripts'))
 from resource_guard import supervise
@@ -19,6 +21,13 @@ def stalled_scan(root):
 
 @unittest.skipUnless(sys.platform == 'linux' and importlib.util.find_spec('psutil'), 'Linux + psutil required')
 class GuardTests(unittest.TestCase):
+    def setUp(self):
+        # Exercise the monitor on small CI machines without changing its production reserve.
+        host_memory = patch('psutil.virtual_memory',
+                            return_value=SimpleNamespace(total=128*1024**3, available=96*1024**3))
+        host_memory.start()
+        self.addCleanup(host_memory.stop)
+
     def test_stalled_storage_does_not_block_sampling_or_stop(self):
         with tempfile.TemporaryDirectory() as d:
             result = supervise([sys.executable, '-c', 'import time; time.sleep(10)'], Path(d)/'audit', d,

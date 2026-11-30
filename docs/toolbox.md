@@ -14,11 +14,19 @@ No tool installs software or requests experimental execution on your behalf.
 | Align to a genome | HISAT2 or Bowtie2, with CapZyme acceptance/QC | [Genome alignment](tools/genome_alignment.md) |
 | Count single-nucleotide 5′ ends | SAMtools preparation and BEDTools `genomecov -5 -dz`, shared matrix engine | [FivePrime Count 2](tools/counting.md) |
 | Generate strand-specific BigWigs | pyBigWig; optional actual R/DESeq2 factors | [BigWig 2](tools/bigwigs.md) |
+| Recover and annotate observed 5′ extensions | Bowtie2 local alignment, SAMtools and the standalone fusion tools | [Fusion workflow](fusion/README.md) |
 
 ```bash
 capzyme --help
 capzyme count --help
+capzyme fusion --help
+capzyme reference --help
 ```
+
+Each fusion subcommand has its own help and accepts a fresh output directory.
+It consumes explicit files or completed stage directories. See the
+[cellular 5′ reference guide](cellular_reference.md) for the separate builder
+and validator and their input and output specifications.
 
 Existing script commands remain supported. The optional `toolbox.py` settings
 adapter resolves **explicit CLI > version-2 settings > documented defaults**,

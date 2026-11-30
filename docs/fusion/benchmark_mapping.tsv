@@ -1,0 +1,21 @@
+sequence	expected	restricted	expected_templated_length	templated_length	broad
+ACATCAGATAGTAATCGCCTCG	exact	exact	22	22	exact
+GATTACAGATTACAGATCC	exact	exact	19	19	exact
+A	below_min_length	below_min_length			below_min_length
+AAAAAAAAAAAAAAA	exact	exact	15	15	exact
+ACATCAGATAGTAATCGCCA	prefix_extension	prefix_extension	19	19	exact
+ACATCAGATAGTAATCGCCAT	prefix_extension	prefix_extension	19	19	exact
+ACATCAGATAGTAATCGCCATT	prefix_extension	prefix_extension	19	19	exact
+ACATCAGATAGTAATCGCCATTT	prefix_extension	prefix_extension	19	19	exact
+ACATCAGATAGTAATCGCCATTTT	prefix_extension	prefix_extension	19	19	exact
+ACATCAGATAGTAATCGCCATTTTT	prefix_extension	prefix_extension	19	19	exact
+ACATCAGATAGTAATCGCCATTTTTT	prefix_extension	prefix_extension	19	19	exact
+ACATCAGATAGTAATCGCCATTTTTTT	prefix_extension	prefix_extension	19	19	prefix_extension
+ACATCAGATAGTAATCGCCATTTTTTTT	prefix_extension	prefix_extension	19	19	prefix_extension
+ACATCAGATAGTAATCGCCATTTTTTTTT	prefix_extension	prefix_extension	19	19	prefix_extension
+ACATCAGATAGTAATCGCCATTTTTTTTTT	prefix_extension	prefix_extension	19	19	prefix_extension
+ACATCAGATAGTAATCGCCATTTTTTTTTTT	prefix_extension	prefix_extension	19	19	prefix_extension
+ACATCAGATAGTAATCGCCATTTTTTTTTTTT	prefix_extension	prefix_extension	19	19	prefix_extension
+ACATCAGATAGTAATCGCCATTTTTTTTTTTTT	prefix_extension	prefix_extension	19	19	prefix_extension
+ACATCAGATAGTAATCGCCATTTTTTTTTTTTTT	prefix_extension	prefix_extension	19	19	prefix_extension
+ACATCAGATAGTAATCGCCATTTTTTTTTTTTTTT	unmapped	unmapped			prefix_extension

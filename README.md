@@ -38,6 +38,8 @@ CapZyme-DAD consists of independent tools that can also be used with existing al
 
 Conda installs CapZyme's supporting programs together in a named environment: a separate collection of software for this analysis. If you do not have Conda, follow the [Miniforge installation instructions](https://github.com/conda-forge/miniforge#install) for your computer first.
 
+Use `capzyme --version` to check the installed version.
+
 Download and unzip the [source files](https://github.com/jeppevinther/capzyme-dad/archive/refs/heads/main.zip), or clone the [repository](https://github.com/jeppevinther/capzyme-dad). Open a terminal in the extracted folder, which contains `README.md`, `environment.yaml` and `pyproject.toml`. In the commands below, replace `/path/to/capzyme-dad` with that folder's actual location; keep quotation marks if its path contains spaces.
 
 ```bash
@@ -85,6 +87,10 @@ The tools below are listed in their typical order of use. Prepare a reference an
 | `capzyme bigwig` | Create browser tracks | Unthresholded matrix from `capzyme count`, or single-end BAMs from the mapping tools or other sources, plus matching FASTA/sizes | One BigWig per sample/selected strand | Both strands; normalization must be chosen |
 
 Each command has help, for example `capzyme trim --help` or `capzyme count --help`. `bowtie2-build` and `hisat2-build` are supplied by those aligners. The [reference-preparation section](#prepare-references) explains index building and the separate role of `capzyme index-record`.
+
+The optional `capzyme fusion` namespace extracts, counts, and annotates observed 5′ extensions in trimmed single-end reads. Its standalone commands prepare acceptor sites, align reads, extract extensions, count exact sequences, annotate against a reference, and assemble QC. A sequence match describes compatibility with the searched reference. It can support several origins.
+
+[Fusion workflow and synthetic example](docs/fusion/README.md) · [Cellular 5′ reference builder and worked example](docs/cellular_reference.md) · [Changelog](CHANGELOG.md)
 
 ## **Command-line tools**
 
