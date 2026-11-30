@@ -4,8 +4,20 @@ import runpy
 import sys
 
 
+def version(checkout):
+    if (checkout / 'toolbox.py').is_file():
+        import tomllib
+        with (checkout / 'pyproject.toml').open('rb') as config:
+            return tomllib.load(config)['project']['version']
+    from importlib.metadata import version as distribution_version
+    return distribution_version('capzyme-dad')
+
+
 def main():
     checkout = Path(__file__).resolve().parent.parent
+    if sys.argv[1:] == ['--version']:
+        print(f'capzyme {version(checkout)}')
+        return
     if (checkout / 'toolbox.py').is_file():
         root = checkout
     else:
@@ -28,7 +40,7 @@ def main():
               'Fusion analysis: fusion {sites,align,extract,count,map,report}\n'
               'Cellular references: reference {cellular-build,cellular-validate}\n'
               'Optional coordinator: workflow {doctor,example,check,preview,run}\n'
-              'Use capzyme COMMAND --help for inputs, options and outputs.')
+              'Use capzyme --version for the version and capzyme COMMAND --help for command options.')
         return
     else:
         script = root / 'toolbox.py'

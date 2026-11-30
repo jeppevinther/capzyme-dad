@@ -38,6 +38,8 @@ CapZyme-DAD consists of independent tools that can also be used with existing al
 
 Conda installs CapZyme's supporting programs together in a named environment: a separate collection of software for this analysis. If you do not have Conda, follow the [Miniforge installation instructions](https://github.com/conda-forge/miniforge#install) for your computer first.
 
+Use `capzyme --version` to check the installed version.
+
 Download and unzip the [source files](https://github.com/jeppevinther/capzyme-dad/archive/refs/heads/main.zip), or clone the [repository](https://github.com/jeppevinther/capzyme-dad). Open a terminal in the extracted folder, which contains `README.md`, `environment.yaml` and `pyproject.toml`. In the commands below, replace `/path/to/capzyme-dad` with that folder's actual location; keep quotation marks if its path contains spaces.
 
 ```bash

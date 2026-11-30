@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Added standalone fusion commands for acceptor site preparation, local alignment, extension extraction, exact sequence counting, reference annotation and QC reporting.
 - Added selectable donor-quality policies and an optional full placement audit for exact and prefix annotation.

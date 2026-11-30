@@ -63,6 +63,7 @@ when deliberately installing a different reviewed source version.
 
 ```bash
 capzyme --help
+capzyme --version
 capzyme workflow doctor
 capzyme workflow doctor --route genome --aligner bowtie2
 capzyme workflow doctor --route genome --aligner hisat2

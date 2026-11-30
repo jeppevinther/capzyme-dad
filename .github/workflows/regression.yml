@@ -41,9 +41,11 @@ jobs:
           python -m venv "$RUNNER_TEMP/minimal"
           "$RUNNER_TEMP/minimal/bin/python" -m pip install --no-index --no-deps "$RUNNER_TEMP"/dist/*.whl
           "$RUNNER_TEMP/minimal/bin/python" -m pip check
+          version=$(python -c 'from importlib.metadata import version; print(version("capzyme-dad"))')
           export CAPZYME_INSTALLED_BASE="$RUNNER_TEMP/minimal/bin/capzyme"
           python -m unittest discover -s tests -p test_cellular_reference.py -v
           cd "$RUNNER_TEMP"
+          test "$("$CAPZYME_INSTALLED_BASE" --version)" = "capzyme $version"
           "$CAPZYME_INSTALLED_BASE" fusion --help
           "$CAPZYME_INSTALLED_BASE" reference --help
           capzyme workflow example --directory conventional-wheel-example --with-bigwigs
