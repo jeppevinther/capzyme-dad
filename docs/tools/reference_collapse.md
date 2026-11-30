@@ -22,3 +22,7 @@ The output directory must be new/external; source stays unchanged. CapZyme adds
 source verification, safe output creation and provenance, not a second collapse
 algorithm. Combining viral and representative records is a separate explicit
 reference preparation step; general mapping never collapses its input FASTA.
+
+The [cellular 5′ reference builder](../cellular_reference.md) combines existing
+RNA records with independently supported cellular starts and tracks their
+original abundance keys using the same collapse implementation.

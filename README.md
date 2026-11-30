@@ -86,6 +86,10 @@ The tools below are listed in their typical order of use. Prepare a reference an
 
 Each command has help, for example `capzyme trim --help` or `capzyme count --help`. `bowtie2-build` and `hisat2-build` are supplied by those aligners. The [reference-preparation section](#prepare-references) explains index building and the separate role of `capzyme index-record`.
 
+The optional `capzyme fusion` namespace extracts, counts, and annotates observed 5′ extensions in trimmed single-end reads. Its standalone commands prepare acceptor sites, align reads, extract extensions, count exact sequences, annotate against a reference, and assemble QC. A sequence match describes compatibility with the searched reference. It can support several origins.
+
+[Fusion workflow and synthetic example](docs/fusion/README.md) · [Cellular 5′ reference builder and worked example](docs/cellular_reference.md) · [Changelog](CHANGELOG.md)
+
 ## **Command-line tools**
 
 ### Prepare references

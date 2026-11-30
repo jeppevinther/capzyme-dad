@@ -75,6 +75,27 @@ are included. The launcher uses the activated environment; no per-rule environme
 flag is needed. The convenience environment contains Snakemake, but standalone
 CapZyme commands do not require or invoke it.
 
+### Verify a local wheel in a clean Python environment
+
+Use Python ≥3.12. Start from a clean source copy and choose new paths for the
+wheel and test environment.
+
+```bash
+python -m pip wheel --no-build-isolation --no-deps --wheel-dir "$ARTIFACTS" .
+python -m venv "$TEST_ENV"
+"$TEST_ENV/bin/python" -m pip install --no-index --no-deps "$ARTIFACTS"/capzyme_dad-*.whl
+"$TEST_ENV/bin/python" -m pip check
+"$TEST_ENV/bin/capzyme" --help
+"$TEST_ENV/bin/capzyme" fusion --help
+"$TEST_ENV/bin/capzyme" reference --help
+```
+
+Build in an environment with setuptools ≥77 and wheel. Run the installed
+commands from a directory outside the source checkout. Fusion sites, count,
+map and report need only Python. Align needs Bowtie2, its index inspector and
+SAMtools, and extract needs SAMtools with `sort -N`. Install the Python
+`tracks`, `settings` and `workflow` extras when those interfaces are needed.
+
 ## 6. Run the small synthetic example
 
 Choose a new or empty directory outside the source checkout:

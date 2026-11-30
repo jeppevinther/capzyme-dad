@@ -14,8 +14,9 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == 'report':
         sys.argv = [str(root / 'workflow/scripts/run_report.py'), *sys.argv[2:]]
         script = root / 'workflow/scripts/run_report.py'
-    elif len(sys.argv) > 1 and sys.argv[1] == 'fusion':
-        script = root / 'workflow/scripts/fusion.py'
+    elif len(sys.argv) > 1 and sys.argv[1] in ('fusion', 'reference'):
+        name = 'fusion.py' if sys.argv[1] == 'fusion' else 'cellular_reference.py'
+        script = root / 'workflow/scripts' / name
         sys.argv = [str(script), *sys.argv[2:]]
         sys.path.insert(0, str(script.parent))
     elif len(sys.argv) > 1 and sys.argv[1] == 'workflow':
@@ -25,6 +26,7 @@ def main():
         print('CapZyme-DAD: Data Analysis and Display for CapZyme-seq\n\n'
               'Commands: count, bigwig, trim, rna-align, genome-align, collapse, index-record, report\n'
               'Fusion analysis: fusion {sites,align,extract,count,map,report}\n'
+              'Cellular references: reference {cellular-build,cellular-validate}\n'
               'Optional coordinator: workflow {doctor,example,check,preview,run}\n'
               'Use capzyme COMMAND --help for inputs, options and outputs.')
         return
