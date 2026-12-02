@@ -14,6 +14,7 @@ from bam_count import prepare_bam, reference_sizes, sample_names, policy
 from core import matrix, sha256
 from compare_matrices import read_matrix
 from bigwig_normalization import estimate_r, supplied_values, table
+from track_metadata import read_sample_metadata, track_filenames
 
 REPO=Path(__file__).resolve().parents[2]
 
@@ -63,6 +64,9 @@ def parser():
     sources.add_argument('--bam',action='append',help='Repeat in sample order; use --sample-name once per BAM')
     sources.add_argument('--bam-manifest',help='TSV with exactly sample_id and bam columns')
     p.add_argument('--sample-name',action='append')
+    p.add_argument('--sample-metadata',help='Optional TSV with sample_id, treatment and biological_replicate or replicate')
+    p.add_argument('--replicate-column',help='Use this column in sample metadata for biological replicate labels')
+    p.add_argument('--legacy-track-names',action='store_true',help='Keep SAMPLE.STRAND.bw names even with metadata')
     reference=p.add_mutually_exclusive_group(required=True)
     reference.add_argument('--reference',help='Read-only reference FASTA')
     reference.add_argument('--chrom-sizes',help='Read-only two-column reference sizes TSV')
@@ -103,6 +107,7 @@ def validate_options(a):
         raise ValueError('--matrix-complete-both-strands applies only to matrix RPM')
     if a.sample_name and not a.bam: raise ValueError('--sample-name applies only to repeated --bam inputs')
     if a.reference_sha256 and not a.reference: raise ValueError('--reference-sha256 requires FASTA')
+    if a.replicate_column and not a.sample_metadata: raise ValueError('--replicate-column requires --sample-metadata')
     if not a.cohort and a.normalization!='supplied': raise ValueError('Declare one --cohort for all outputs')
 
 
@@ -119,7 +124,7 @@ def execute(a):
         bams=a.bam; names=a.sample_name or [Path(b).stem for b in bams]
     if bams: sample_names(names,bams)
     elif not a.matrix: raise ValueError('Empty BAM manifest')
-    paths=[a.matrix,a.bam_manifest,a.reference,a.chrom_sizes,a.controls,a.size_factors,a.factor_metadata,a.depths,*bams]
+    paths=[a.sample_metadata,a.matrix,a.bam_manifest,a.reference,a.chrom_sizes,a.controls,a.size_factors,a.factor_metadata,a.depths,*bams]
     inputs=[Path(x).expanduser().resolve() for x in paths if x]
     for path in inputs:
         if not path.is_file(): raise ValueError('Input is not a readable file: '+str(path))
@@ -128,16 +133,19 @@ def execute(a):
     if out.exists(): raise ValueError('output-dir already exists; choose a new directory')
     if any(path==out or out in path.parents for path in inputs): raise ValueError('Inputs cannot be inside output-dir')
     before={str(path):sha256(path) for path in inputs}
+    labels=read_sample_metadata(a.sample_metadata,a.replicate_column)
     out.mkdir(parents=True,exist_ok=False)
     meta={'status':'running','normalization':a.normalization,'parameters':vars(a),'inputs_sha256':before,'versions':{'python':sys.version},
           'units':None,'coordinate_definition':'1-based start=end -> 0-based [start-1,start)',
           'strand_definition':'alignment strand relative to each unchanged reference contig; both tracks nonnegative',
           'min_total_count':0,'warnings':[],
-          'code_sha256':{str(p.relative_to(REPO)):sha256(p) for p in [Path(__file__),REPO/'workflow/scripts/bigwig_normalization.py',REPO/'workflow/scripts/bam_count.py',REPO/'workflow/scripts/core.py',REPO/'R/deseq2_normalization.R',REPO/'workflow/scripts/deseq2_factors.R']}}
+          'code_sha256':{str(p.relative_to(REPO)):sha256(p) for p in [Path(__file__),REPO/'workflow/scripts/bigwig_normalization.py',REPO/'workflow/scripts/track_metadata.py',REPO/'workflow/scripts/bam_count.py',REPO/'workflow/scripts/core.py',REPO/'R/deseq2_normalization.R',REPO/'workflow/scripts/deseq2_factors.R']}}
     try:
         import pyBigWig
         meta['versions']['pyBigWig']=pyBigWig.__version__
-        if a.reference: reference_sizes(a.reference,out/'reference.sizes.tsv',a.reference_sha256)
+        if a.reference:
+            reference_sizes(a.reference,out/'reference.sizes.tsv',a.reference_sha256)
+            meta['reference_fasta_sha256']=before[str(Path(a.reference).expanduser().resolve())]
         else: (out/'reference.sizes.tsv').write_bytes(Path(a.chrom_sizes).read_bytes())
         sizes=sizes_file(out/'reference.sizes.tsv')
         meta['reference_dictionary_sha256']=digest(list(sizes.items()))
@@ -247,7 +255,10 @@ def execute(a):
                 writer=csv.writer(fh,delimiter='\t',lineterminator='\n')
                 writer.writerow(['sample_id','size_factor','multiplier','accepted_records','method','units','cohort_id'])
                 for n in cohort: writer.writerow([n,sf[n] if a.normalization in ('deseq2','controls') or (a.normalization=='supplied' and a.factor_kind=='size-factor') else '',multipliers[n],depths.get(n,''),a.normalization,meta['units'],meta['cohort_id']])
-            tracks=out/'tracks'; tracks.mkdir(); meta['empty_tracks']=[]
+            basenames=track_filenames(emitted,{} if a.legacy_track_names else labels)
+            tracks=out/'tracks'; tracks.mkdir(); meta['empty_tracks']=[]; meta['tracks']=[]
+            if labels:
+                meta['sample_metadata']={n:labels[n] for n in emitted if n in labels}
             for n in emitted:
                 for sign in ('+','-') if a.strands=='both' else (('+' if a.strands=='plus' else '-'),):
                     entries=[]
@@ -256,7 +267,9 @@ def execute(a):
                             value=sites[key][n]*multipliers[n]
                             if not math.isfinite(value) or value>3.4028234663852886e38 or value<1.401298464324817e-45: raise ValueError('Track value outside representable nonzero float32 range')
                             entries.append((key[0],key[2]-1,value))
-                    name=n+('.plus.bw' if sign=='+' else '.minus.bw')
+                    strand='plus' if sign=='+' else 'minus'
+                    name=f'{basenames[n]}.{strand}.bw'
+                    meta['tracks'].append(dict(sample_id=n,strand=strand,path='tracks/'+name))
                     if not entries: meta['empty_tracks'].append(name)
                     write_bigwig(tracks/name,sizes,entries,meta['versions'])
         if any(sha256(Path(p))!=h for p,h in before.items()): raise ValueError('Input changed during execution')

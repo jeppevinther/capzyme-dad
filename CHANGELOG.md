@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Added standalone IGV Web App session export from saved BigWigs, with read-only
+  reference preparation, archive URL templates and optional saved enrichment regions.
+- Included a standard-library URL resolver and an upload allowlist in every export.
+- Added descriptive BigWig filenames from sample metadata and a legacy naming option.
+
 ## 0.2.0
 
 - Added standalone fusion commands for acceptor site preparation, local alignment, extension extraction, exact sequence counting, reference annotation and QC reporting.

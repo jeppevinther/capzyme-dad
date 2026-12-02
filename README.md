@@ -85,6 +85,7 @@ The tools below are listed in their typical order of use. Prepare a reference an
 | `capzyme genome-align` | Map to a genome with HISAT2 or Bowtie2 | Trimmed FASTQ or RNA-unmapped FASTQ from `capzyme rna-align`, plus matching genome FASTA and index | Accepted BAM, all-record BAM, unmapped FASTQ and QC | HISAT2 by default; choose Bowtie2 for unspliced mapping; MAPQ ≥20; no soft clipping; explicit decoy choice |
 | `capzyme count` | Count 5′ ends at individual nucleotides | Accepted BAMs from `capzyme rna-align` or `capzyme genome-align`, or existing single-end BAMs, with matching FASTA | Integer count matrix | MAPQ ≥20; both strands; no count threshold; duplicate-marked records retained |
 | `capzyme bigwig` | Create browser tracks | Unthresholded matrix from `capzyme count`, or single-end BAMs from the mapping tools or other sources, plus matching FASTA/sizes | One BigWig per sample/selected strand | Both strands; normalization must be chosen |
+| `capzyme igv-session` | Export IGV Web App sessions | Existing BigWigs and the exact mapping FASTA | Session JSON and reference indexes | [IGV export and archive URL guide](docs/tools/igv_session.md) |
 
 Each command has help, for example `capzyme trim --help` or `capzyme count --help`. `bowtie2-build` and `hisat2-build` are supplied by those aligners. The [reference-preparation section](#prepare-references) explains index building and the separate role of `capzyme index-record`.
 

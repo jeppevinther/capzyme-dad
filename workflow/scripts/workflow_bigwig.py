@@ -12,6 +12,7 @@ import uuid
 from configuration import keys, integer, checked_path
 from bigwig2 import parser, validate_options
 from bigwig_normalization import table, supplied_values
+from track_metadata import read_sample_metadata, track_filenames
 
 METHODS = ('raw', 'rpm', 'deseq2', 'controls', 'supplied')
 
@@ -21,7 +22,7 @@ def plans(value, settings, repo, bam=False, dependencies=True):
     keys(value, ['rna', 'genome'], 'bigwigs')
     result = {}
     for space, block in value.items():
-        keys(block, ['methods', 'cohort', 'emit_samples', 'strands', 'mem_mb'], 'bigwigs.'+space)
+        keys(block, ['methods', 'cohort', 'emit_samples', 'strands', 'mem_mb', 'sample_metadata', 'replicate_column', 'legacy_track_names'], 'bigwigs.'+space)
         if space == 'genome' and not settings.get('genome'):
             raise ValueError('Genome BigWigs require a genome route')
         if space == 'rna' and 'strand' not in settings:
@@ -35,6 +36,17 @@ def plans(value, settings, repo, bam=False, dependencies=True):
         for label, seq, universe in [('cohort', cohort, names), ('emit_samples', emitted, cohort)]:
             if not isinstance(seq, list) or not seq or any(type(n) is not str or n not in universe for n in seq) or len(set(seq)) != len(seq):
                 raise ValueError(label+' must be unique configured samples; emitted samples must belong to cohort')
+        metadata = block.get('sample_metadata')
+        if metadata is not None:
+            metadata = str(checked_path(metadata, 'bigwigs.sample_metadata'))
+        replicate_column = block.get('replicate_column')
+        if replicate_column is not None and (not isinstance(replicate_column, str) or not replicate_column):
+            raise ValueError('bigwigs.replicate_column must be a nonempty column name')
+        legacy = block.get('legacy_track_names', False)
+        if type(legacy) is not bool:
+            raise ValueError('bigwigs.legacy_track_names must be boolean')
+        labels = read_sample_metadata(metadata, replicate_column)
+        basenames = track_filenames(emitted, {} if legacy else labels)
         strand = block.get('strands', settings['genome']['strand'] if space=='genome' else settings['strand'])
         available = settings['genome']['strand'] if space=='genome' else settings['strand']
         if strand not in ('plus','minus','both') or available != 'both' and strand != available:
@@ -58,6 +70,15 @@ def plans(value, settings, repo, bam=False, dependencies=True):
                   '--reference' if reference else '--chrom-sizes', reference or sizes,
                   '--normalization',method,'--cohort',*cohort,'--emit-samples',*emitted,'--strands',strand]
             inputs=[]
+            if metadata is not None:
+                if Path(out) in Path(metadata).parents:
+                    raise ValueError('BigWig sample metadata must be outside output_dir')
+                args += ['--sample-metadata',metadata]
+                inputs.append(metadata)
+            if replicate_column:
+                args += ['--replicate-column',replicate_column]
+            if legacy:
+                args += ['--legacy-track-names']
             for name, item in options.items():
                 if name in ('depths','controls','size_factors','factor_metadata'):
                     item=str(checked_path(item, 'bigwigs.'+name)); inputs.append(item)
@@ -98,7 +119,7 @@ def plans(value, settings, repo, bam=False, dependencies=True):
                         env=dict(os.environ,**{k:'1' for k in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS')}))
                     if probe.returncode: raise ValueError('BigWig Rscript cannot load DESeq2: '+probe.stderr[-1500:])
             files=['provenance.json','normalization_factors.tsv','reference.sizes.tsv','commands.log','workflow.json']
-            files += ['tracks/'+n+'.'+sign+'.bw' for n in emitted for sign in (('plus','minus') if strand=='both' else (strand,))]
+            files += ['tracks/'+basenames[n]+'.'+sign+'.bw' for n in emitted for sign in (('plus','minus') if strand=='both' else (strand,))]
             if method in ('deseq2','controls'):
                 files += ['normalization/'+f for f in ('estimation_counts.tsv','r_size_factors.tsv','r_diagnostics.tsv','r_diagnostics.tsv.session.txt')]
                 if method=='controls': files+=['normalization/control_indices.txt']
