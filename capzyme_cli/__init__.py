@@ -26,11 +26,11 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == 'report':
         sys.argv = [str(root / 'workflow/scripts/run_report.py'), *sys.argv[2:]]
         script = root / 'workflow/scripts/run_report.py'
-    elif len(sys.argv) > 1 and sys.argv[1] in ('fusion', 'reference'):
-        name = 'fusion.py' if sys.argv[1] == 'fusion' else 'cellular_reference.py'
+    elif len(sys.argv) > 1 and sys.argv[1] in ('fusion', 'reference', 'igv-session'):
+        name = {'fusion': 'fusion.py', 'reference': 'cellular_reference.py',
+                'igv-session': 'igv_session.py'}[sys.argv[1]]
         script = root / 'workflow/scripts' / name
         sys.argv = [str(script), *sys.argv[2:]]
-        sys.path.insert(0, str(script.parent))
     elif len(sys.argv) > 1 and sys.argv[1] == 'workflow':
         sys.argv = [str(root / 'capzyme.py'), *sys.argv[2:]]
         script = root / 'capzyme.py'
@@ -39,9 +39,12 @@ def main():
               'Commands: count, bigwig, trim, rna-align, genome-align, collapse, index-record, report\n'
               'Fusion analysis: fusion {sites,align,extract,count,map,report}\n'
               'Cellular references: reference {cellular-build,cellular-validate}\n'
+              'Browser sessions: igv-session [resolve]\n'
               'Optional coordinator: workflow {doctor,example,check,preview,run}\n'
               'Use capzyme --version for the version and capzyme COMMAND --help for command options.')
         return
     else:
         script = root / 'toolbox.py'
+    if script.parent != root:
+        sys.path.insert(0, str(script.parent))
     runpy.run_path(str(script), run_name='__main__')

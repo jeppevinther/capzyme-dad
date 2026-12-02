@@ -80,7 +80,7 @@ def load(path):
     keys(value.get('bigwig', {}), ['rna', 'genome'], 'bigwig')
     for space, bw in value.get('bigwig', {}).items():
         keys(bw, ['strands', 'normalization', 'cohort', 'emit_samples', 'depths', 'matrix_complete_both_strands',
-                  'deseq2_type', 'controls', 'min_control_features', 'size_factors', 'factor_kind', 'factor_metadata'], 'bigwig.' + space)
+                  'deseq2_type', 'controls', 'min_control_features', 'size_factors', 'factor_kind', 'factor_metadata', 'sample_metadata', 'replicate_column', 'legacy_track_names'], 'bigwig.' + space)
     # Validate every supported scalar, even in sections not consumed by this operation.
     def validate(node):
         for k, v in node.items():
@@ -88,7 +88,7 @@ def load(path):
                 validate(v)
             elif v is None and k in ('nextseq_trim','verification_manifest'):
                 continue
-            elif k in ('allow_reverse_complement', 'exclude_duplicates', 'no_decoys', 'assert_unthresholded', 'matrix_complete_both_strands'):
+            elif k in ('allow_reverse_complement', 'exclude_duplicates', 'no_decoys', 'assert_unthresholded', 'matrix_complete_both_strands', 'legacy_track_names'):
                 if type(v) is not bool: raise ValueError(k + ' must be boolean')
             elif k in ('seed', 'minimum_mapq', 'threads', 'minimum_total_count', 'quality', 'minimum_length', 'nextseq_trim', 'min_control_features'):
                 if type(v) is not int or v < 0: raise ValueError(k + ' must be a nonnegative integer')
@@ -122,7 +122,7 @@ def absolute(value, base):
 def samples(path):
     with open(path) as f:
         reader = csv.DictReader(f, delimiter='\t')
-        allowed = {'sample_id', 'input_file', 'experiment', 'treatment', 'biological_source', 'batch', 'display_label'}
+        allowed = {'sample_id', 'input_file', 'experiment', 'treatment', 'biological_source', 'batch', 'display_label', 'biological_replicate', 'replicate'}
         if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames) or set(reader.fieldnames) - allowed or 'sample_id' not in reader.fieldnames:
             raise ValueError('Sample sheet needs sample_id and supported metadata/input_file columns')
         rows = list(reader)
@@ -160,7 +160,7 @@ def parser():
         q.add_argument('--aligner', choices=['bowtie2', 'hisat2'])
         q.add_argument('--threads', type=int); q.add_argument('--seed', type=int)
         q.add_argument('--mapq', type=int)
-        for name in ('exclude-duplicates', 'allow-reverse-complement', 'assert-unthresholded', 'matrix-complete-both-strands'):
+        for name in ('exclude-duplicates', 'allow-reverse-complement', 'assert-unthresholded', 'matrix-complete-both-strands', 'legacy-track-names'):
             q.add_argument('--' + name, action=argparse.BooleanOptionalAction, default=None)
         q.add_argument('--no-decoys', action='store_true', default=None, help='Explicitly declare a reference without decoys')
         q.add_argument('--decoys'); q.add_argument('--uncertain-cigar', choices=['reject', 'error'])
@@ -177,6 +177,7 @@ def parser():
         q.add_argument('--controls'); q.add_argument('--min-control-features', type=int)
         q.add_argument('--size-factors'); q.add_argument('--factor-kind', choices=['size-factor', 'multiplier'])
         q.add_argument('--factor-metadata'); q.add_argument('--rscript')
+        q.add_argument('--sample-metadata'); q.add_argument('--replicate-column')
     q = sub.add_parser('collapse', help='Unchanged legacy prefix-collapse implementation')
     q.add_argument('--reference', required=True); q.add_argument('--output-dir', required=True)
     q.add_argument('--prefix-length', type=int, default=30); q.add_argument('--drop-biotype', action='append', default=[])
@@ -320,6 +321,14 @@ def resolve(a):
                     option(name.replace('_', '-'), get(name, bw.get(name), path=True))
                 for name in ('deseq2_type', 'factor_kind', 'min_control_features'):
                     option(name.replace('_', '-'), get(name, bw.get(name)))
+                metadata = get('sample_metadata', bw.get('sample_metadata'), path=True)
+                replicate_column = get('replicate_column', bw.get('replicate_column'))
+                if not metadata and any(replicate_column or any(r.get(field) for field in
+                                        ('treatment', 'biological_replicate', 'replicate')) for r in rows):
+                    metadata = sheet
+                option('sample-metadata', metadata)
+                option('replicate-column', replicate_column)
+                truth('legacy-track-names', get('legacy_track_names', bw.get('legacy_track_names'), False))
                 option('rscript', get('rscript'))
                 truth('matrix-complete-both-strands', get('matrix_complete_both_strands', bw.get('matrix_complete_both_strands'), False))
                 # Use the existing parser for option combinations; execute() owns scientific validation.

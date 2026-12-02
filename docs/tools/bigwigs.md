@@ -71,3 +71,21 @@ capzyme bigwig --bam "$BAM_A" --sample-name A --bam "$BAM_B" --sample-name B \
 BAM RPM measures its complete accepted both-strand/reference pool internally.
 Workflow generation instead reuses the existing unthresholded matrices; see
 [optional workflow tracks](../workflow_bigwigs.md).
+
+### Descriptive filenames and IGV sessions
+
+For new outputs, pass `--sample-metadata FILE` with `sample_id` and optional
+`treatment` and `biological_replicate` (or `replicate`) columns. For example,
+sample `02`, treatment `MDE` and replicate `1` give
+`02_MDE_rep1.plus.bw`. Use `--replicate-column experiment` if that column
+identifies biological replicates in the sheet. Standalone settings can supply
+`bigwig.<space>.sample_metadata` and `replicate_column` or reuse the top-level
+sample sheet. Optional workflow BigWig blocks accept `sample_metadata` and
+`replicate_column` at the reference-space level. Outputs with no descriptive
+metadata keep their original names. Use `--legacy-track-names` or the
+settings key `legacy_track_names: true` to keep those names while recording
+metadata. The BigWig provenance records the
+sample-to-track mapping.
+
+Use [`capzyme igv-session`](igv_session.md) to create a Web App session from
+completed tracks, including tracks published before descriptive filenames.

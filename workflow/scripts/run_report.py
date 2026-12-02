@@ -11,6 +11,8 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 
+from track_metadata import recorded_track_paths
+
 VERIFIED = 'Complete and verified (report-time record checks)'
 RECORDED = 'Complete according to recorded checks; no fresh data revalidation'
 NA = 'Not requested / not applicable'
@@ -339,10 +341,13 @@ class Report:
                             factor=float(sf);valid=valid and math.isfinite(factor) and factor>0 and math.isclose(v,1/factor,rel_tol=1e-12)
                         self.check(key+' '+r['sample_id']+' factor',valid,'Fresh arithmetic/identity checks on saved factors; no normalization recomputed')
                         self.factors.append({'space':space,**r,'denominator':m.get('denominator_definition','not RPM'),'estimator':m.get('estimator','not applicable')})
+                    strands=('plus','minus') if pars['strands']=='both' else (pars['strands'],)
+                    paths=recorded_track_paths(m,strands)
                     for name in emitted:
-                        for strand in ('plus','minus') if pars['strands']=='both' else (pars['strands'],):
-                            rel=f'bigwigs/{key}/tracks/{name}.{strand}.bw';self.output(rel,'Single-base reference-relative 5′ signal; '+str(m.get('units')))
-                            self.check(rel+' recorded checksum',digest(m.get('outputs_sha256',{}).get('tracks/'+name+'.'+strand+'.bw')),'Saved pin only; BigWig body not decoded now',recorded=True)
+                        for strand in strands:
+                            track=paths[name,strand]
+                            rel=f'bigwigs/{key}/{track}';self.output(rel,'Single-base reference-relative 5′ signal; '+str(m.get('units')))
+                            self.check(rel+' recorded checksum',digest(m.get('outputs_sha256',{}).get(track)),'Saved pin only; BigWig body not decoded now',recorded=True)
                     self.warnings.extend(str(w) for w in m.get('warnings',[]))
                     self.links[f'bigwigs/{key}/normalization_factors.tsv']='Normalization cohort, factors, denominators and units'
                     self.links[f'bigwigs/{key}/provenance.json']='Detailed normalization/source/reference records'

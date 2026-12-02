@@ -18,6 +18,7 @@ import struct
 import tempfile
 
 from core import sha256
+from track_metadata import recorded_track_paths
 
 
 def sizes(path):
@@ -101,13 +102,15 @@ def _validate_space(spec, workspace):
                         raise ValueError('Independent DESeq2 size factor mismatch: '+row['sample_id'])
                     agreement.append(abs(actual-sf)/sf)
             expected_files, tracks = set(), []
+            direction = {'+': 'plus', '-': 'minus'}
+            paths = recorded_track_paths(meta, [direction[sign] for sign in arm['strands']])
             for i, name in enumerate(names):
                 scale = (1./float(factors[i]['size_factor']) if independent is not None else
                          1. if arm['method'] == 'raw' else 1000000/spec['accepted_depths'][i])
                 if factors[i]['method'] != arm['method'] or float(factors[i]['multiplier']) != scale: raise ValueError('Factor calculation mismatch')
                 if arm['method'] == 'rpm' and int(factors[i]['accepted_records']) != spec['accepted_depths'][i]: raise ValueError('RPM depth mismatch')
                 for strand in arm['strands']:
-                    filename = name + ('.plus.bw' if strand == '+' else '.minus.bw')
+                    filename = Path(paths[name, direction[strand]]).name
                     expected_files.add(filename)
                     path = root/'tracks'/filename
                     def expected():
