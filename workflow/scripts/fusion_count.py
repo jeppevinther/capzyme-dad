@@ -9,7 +9,8 @@ import tempfile
 
 from fusion_common import (POPULATIONS, analysis, checked_rows, read_json, read_table,
                            table_writer, valid_sample, write_json, write_table)
-from fusion_extract import QC_OPTIONS, READ_FIELDS, donor_quality_policy
+from fusion_extract import (CONTIGUOUS_MATCH, INSUFFICIENT_EVIDENCE, NO_CONTIGUOUS_MATCH,
+                            NOT_ASSESSED, QC_OPTIONS, READ_FIELDS, donor_quality_policy)
 
 
 ACCEPTOR = ('acceptor_id', 'acceptor_strand', 'acceptor_5p')
@@ -25,6 +26,7 @@ SITE_TOTALS = ('aligned', 'approved', 'anchored_without_extension', 'anchored_wi
 RATE_FIELDS = ('candidate_fraction', 'high_confidence_fraction',
                'junction_mismatch_rate', 'junction_indel_rate')
 DISTINCT_FIELDS = ('distinct_all_candidates', 'distinct_high_confidence')
+SITE_FIELDS = (*SITE_TOTALS, *RATE_FIELDS, *DISTINCT_FIELDS, 'contiguous_insufficient_evidence')
 LEDGER_COUNTS = ('bam_reads', 'aligned', 'approved', 'candidate', 'anchor_qualified',
                  'anchored_with_extension', 'anchored_without_extension', 'ambiguous_acceptor',
                  'contiguous_candidates', 'high_confidence_before_contiguous',
@@ -39,6 +41,35 @@ def read_path(directory):
 
 def acceptor_key(row):
     return row['acceptor_id'], row['acceptor_strand'], int(row['acceptor_5p'] or 0)
+
+
+def reconcile(sample, qc, observed, metrics):
+    counts = qc['counts']
+    if any(type(value) is not int or value < 0 for value in counts.values()):
+        raise ValueError(f'QC counts must be nonnegative integers for {sample}')
+    bam_reads = counts.get('bam_reads', 0)
+    trimmed = qc['input_trimmed_reads']
+    if ((trimmed is not None and (type(trimmed) is not int or trimmed < bam_reads))
+            or (qc.get('complete_bam') and trimmed != bam_reads)):
+        raise ValueError(f'Trimmed-input denominator conflicts with BAM read count for {sample}')
+    omitted = bam_reads - observed['bam_reads'] if qc.get('aligned_only') else 0
+    recorded_omitted = qc.get('omitted_unaligned_reads', omitted)
+    if type(recorded_omitted) is not int or omitted < 0 or recorded_omitted != omitted:
+        raise ValueError(f'Invalid omitted unaligned read count for {sample}')
+    # Omitted rows can only be unaligned rejects. Historical receipts lack the explicit
+    # omission count, so for those the difference is bounded by the recorded input total.
+    observed['bam_reads'] += omitted
+    observed['rejected'] += omitted
+    for name in LEDGER_COUNTS:
+        expected = counts.get(name, 0)
+        if expected != observed[name]:
+            raise ValueError(f'Read table and QC disagree for {sample}/{name}: '
+                             f'ledger {observed[name]}, QC {expected}')
+    rejections = Counter()
+    for (_, _, _, reason), count in metrics.items():
+        rejections[reason] += count
+    if dict(rejections) != qc['candidate_rejections']:
+        raise ValueError(f'Read table and QC disagree on candidate rejection reasons for {sample}')
 
 
 def ingest(db, sample, path, qc):
@@ -57,12 +88,18 @@ def ingest(db, sample, path, qc):
             outcome = row['qc_status']
             high = int(outcome == 'high_confidence')
             if (outcome not in ('high_confidence', 'no_extension', 'rejected')
+                    or (qc.get('aligned_only') and not aligned)
+                    or not (anchored <= approved <= aligned and candidate <= approved)
+                    or (not aligned and outcome != 'rejected')
                     or (high and not (approved and candidate and anchored))
                     or (outcome == 'no_extension' and (candidate or not anchored))):
                 raise ValueError(f'Inconsistent read status for {sample}/{last}: {outcome}')
             key = acceptor_key(row)
             stats = denominators.setdefault(key, Counter())
-            contiguous = row['contiguous_alignment_status'] == 'contiguous_match'
+            evidence = row['contiguous_alignment_status']
+            if evidence not in (CONTIGUOUS_MATCH, NO_CONTIGUOUS_MATCH, INSUFFICIENT_EVIDENCE, NOT_ASSESSED):
+                raise ValueError(f'Invalid ordinary-alignment status for {sample}/{last}: {evidence}')
+            contiguous = evidence == CONTIGUOUS_MATCH
             stats['aligned'] += aligned
             stats['approved'] += approved
             stats['candidate'] += candidate
@@ -73,7 +110,8 @@ def ingest(db, sample, path, qc):
             stats['anchored_with_extension'] += anchored and candidate
             stats['anchored_without_extension'] += anchored and not candidate
             stats['contiguous_candidates'] += candidate and contiguous
-            stats['contiguous_assessed'] += candidate and row['contiguous_alignment_status'] != 'not_assessed'
+            stats['contiguous_assessed'] += candidate and evidence in (CONTIGUOUS_MATCH, NO_CONTIGUOUS_MATCH)
+            stats['contiguous_insufficient_evidence'] += candidate and evidence == INSUFFICIENT_EVIDENCE
             stats['junction_assessed'] += bool(approved and row['junction_status'] in ('exact', 'imperfect', 'too_short'))
             stats['junction_mismatch'] += bool(approved and int(row['junction_mismatches'] or 0))
             stats['junction_indel'] += bool(approved and int(row['junction_indels'] or 0))
@@ -90,19 +128,13 @@ def ingest(db, sample, path, qc):
             if not sequence or len(sequence) != int(row['extracted_length']):
                 raise ValueError(f'Invalid counted sequence for {sample}/{last}')
             pending.append((sample, sequence, *key, high))
-            for reason in filter(None, row['qc_reason'].split(',')):
+            for reason in set(filter(None, row['qc_reason'].split(','))):
                 metrics[(*key, reason)] += 1
             if len(pending) >= 10000:
                 db.executemany(DB_INSERT, pending)
                 pending.clear()
         db.executemany(DB_INSERT, pending)
-    for name in LEDGER_COUNTS:
-        if name in ('bam_reads', 'rejected') and qc.get('aligned_only'):
-            continue
-        expected = qc['counts'].get(name, 0)
-        if expected != observed[name]:
-            raise ValueError(f'Read table and QC disagree for {sample}/{name}: '
-                             f'ledger {observed[name]}, QC {expected}')
+    reconcile(sample, qc, observed, metrics)
     return denominators, metrics
 
 
@@ -166,7 +198,7 @@ def rates(stats):
 
 
 def acceptor_totals(db, out, samples, all_totals):
-    fields = ('sample_id', 'acceptor_id', *SITE_TOTALS, *RATE_FIELDS, *DISTINCT_FIELDS)
+    fields = ('sample_id', 'acceptor_id', *SITE_FIELDS)
     query = ('SELECT acceptor, COUNT(*), SUM(high>0) FROM '
              '(SELECT acceptor, seq, SUM(high) AS high FROM counts WHERE sample=? '
              'GROUP BY acceptor, seq) GROUP BY acceptor')
@@ -175,7 +207,7 @@ def acceptor_totals(db, out, samples, all_totals):
             distinct = {name: (total, high) for name, total, high in db.execute(query, (sample,))}
             for name, stats in sorted(all_totals[sample].items()):
                 writer.writerow([sample, name, *(stats[k] for k in SITE_TOTALS), *rates(stats),
-                                 *distinct.get(name, (0, 0))])
+                                 *distinct.get(name, (0, 0)), stats['contiguous_insufficient_evidence']])
 
 
 def run(args):
@@ -193,7 +225,7 @@ def run(args):
             db.execute('''CREATE TABLE counts (sample TEXT, seq TEXT, acceptor TEXT, strand TEXT,
                           pos INTEGER, total INTEGER, high INTEGER,
                           PRIMARY KEY(sample, seq, acceptor, strand, pos)) WITHOUT ROWID''')
-            fields = ('sample_id', *ACCEPTOR, *SITE_TOTALS, *RATE_FIELDS, *DISTINCT_FIELDS)
+            fields = ('sample_id', *ACCEPTOR, *SITE_FIELDS)
             with table_writer(out/'acceptor_counts.tsv', fields) as acc, \
                     table_writer(out/'qc_rejections.tsv', ('sample_id', *ACCEPTOR, 'reason', 'candidates')) as reject:
                 for sample, root in zip(samples, roots):
@@ -219,7 +251,7 @@ def run(args):
                     for key, values in sorted(counts.items()):
                         by_acceptor.setdefault(key[0], Counter()).update(values)
                         acc.writerow([sample, *key, *(values[k] for k in SITE_TOTALS), *rates(values),
-                                      *site_distinct.get(key, (0, 0))])
+                                      *site_distinct.get(key, (0, 0)), values['contiguous_insufficient_evidence']])
                     reject.writerows([sample, *key, n] for key, n in sorted(reasons.items()))
             if len(accepted) != 1:
                 raise ValueError('Combine only extractions using one shared acceptor FASTA and site table')

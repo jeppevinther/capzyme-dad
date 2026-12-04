@@ -170,6 +170,131 @@ class FusionIntegration(unittest.TestCase):
         subprocess.run(['samtools', 'view', '-b', '-o', str(output), str(sam)], check=True)
         return output
 
+    def test_flag_handling_is_consistent_across_local_inputs(self):
+        sites = self.path/'approved.tsv'
+        sites.write_text('reference_id\tstrand\tposition_5p\nrna\t+\t1\nidentical\t+\t1\n')
+        dictionary = ('rna', 'identical', 'different')
+        read = 'GT'+self.seq[:24]
+        for location in ('main', 'extra'):
+            primaries, others = [], []
+            for name, flag in (('supplementary', 2048), ('qc_failed', 256 | 512), ('duplicate', 256 | 1024)):
+                primaries.append((name, 0, 'rna', 1, 60, '2S24M', '*', 0, 0, read, 'I'*26, 'AS:i:48'))
+                others.append((name, flag, 'identical', 1, 60, '2S24M', '*', 0, 0, read, 'I'*26, 'AS:i:48'))
+            main = self.bam(location+'-main', primaries + (others if location == 'main' else []), dictionary)
+            extra = self.bam(location+'-extra', others if location == 'extra' else [], dictionary)
+            out = self.path/location
+            self.call('extract', '--sample-id', 'sample', '--bam', main, '--alternatives', extra,
+                      '--reference', self.reference, '--sites', sites, '--allow-ambiguous-acceptor', '-o', out)
+            rows = {r['read_id']: r for r in tsv(out/'fusion_reads.tsv.gz')}
+            self.assertEqual(rows['supplementary']['qc_reason'], 'supplementary_alignment')
+            self.assertEqual((rows['qc_failed']['qc_status'], rows['qc_failed']['acceptor_id']),
+                             ('high_confidence', 'rna'))
+            self.assertEqual(rows['duplicate']['acceptor_assignment_status'], 'ambiguous_acceptor')
+
+    def test_ordinary_missing_evidence_and_negative_evidence_are_distinct(self):
+        sites = self.path/'approved.tsv'
+        sites.write_text('reference_id\tstrand\tposition_5p\nrna\t+\t1\n')
+        read = 'GT'+self.seq[:24]
+        cases = ('absent', 'no_nm', 'no_mapq', 'explicit', 'nm', 'clipped', 'unmapped', 'secondary_only')
+        main = self.bam('local', [
+            (name, 0, 'rna', 1, 60, '2S24M', '*', 0, 0, read, 'I'*26) for name in cases
+        ], ('rna', 'identical', 'different'))
+        ordinary = self.bam('ordinary', [
+            (name, flag, target, 1 if target != '*' else 0, mq, cigar, '*', 0, 0, read, 'I'*26, *tags)
+            for name, flag, target, mq, cigar, tags in (
+                ('no_nm', 0, 'rna', 60, '26M', ()),
+                ('no_mapq', 0, 'rna', 255, '26=', ()),
+                ('explicit', 0, 'rna', 60, '26=', ()),
+                ('nm', 0, 'rna', 60, '26M', ('NM:i:0',)),
+                ('clipped', 0, 'rna', 60, '2S24M', ()),
+                ('unmapped', 4, '*', 0, '*', ()),
+                ('secondary_only', 256, 'rna', 60, '26=', ()),
+            )
+        ], ('rna',))
+        # A match wins even if a second BAM lacks the same read. A negative in one
+        # BAM does not resolve missing evidence in the other.
+        second = self.bam('second', [
+            (name, 4, '*', 0, 0, '*', '*', 0, 0, read, 'I'*26)
+            for name in ('no_nm', 'clipped', 'unmapped')
+        ], ('rna',))
+        out = self.path/'extracted'
+        self.call('extract', '--sample-id', 'sample', '--bam', main, '--reference', self.reference,
+                  '--sites', sites, '--ordinary-bam', f'ONE={ordinary}', '--ordinary-bam', f'TWO={second}', '-o', out)
+        rows = {r['read_id']: r for r in tsv(out/'fusion_reads.tsv.gz')}
+        for name in ('absent', 'no_nm', 'no_mapq', 'secondary_only'):
+            self.assertEqual(rows[name]['contiguous_alignment_status'], 'insufficient_evidence', name)
+            self.assertEqual(rows[name]['qc_status'], 'high_confidence', name)
+        for name in ('clipped', 'unmapped'):
+            self.assertEqual(rows[name]['contiguous_alignment_status'], 'no_contiguous_match', name)
+        for name in ('explicit', 'nm'):
+            self.assertEqual(rows[name]['contiguous_alignment_status'], 'contiguous_match', name)
+            self.assertEqual(rows[name]['qc_reason'], 'contiguous_alternative', name)
+        counted = self.path/'counted'
+        self.call('count', '--extraction', f'sample={out}', '-o', counted)
+        [summary] = tsv(counted/'acceptor_counts.tsv')
+        self.assertEqual((summary['contiguous_assessed'], summary['contiguous_insufficient_evidence']), ('4', '4'))
+
+    def test_quality_resolution_uses_available_agreeing_read_evidence(self):
+        sites = self.path/'approved.tsv'
+        sites.write_text('reference_id\tstrand\tposition_5p\nrna\t+\t1\nidentical\t+\t1\n')
+        dictionary = ('rna', 'identical', 'different')
+        read = 'GT'+self.seq[:24]
+        high, low = 'IJ'+'I'*24, '!J'+'I'*24
+        cases = {'primary_only': (high, '*'), 'alternative_only': ('*', high),
+                 'agreement': (high, high), 'none_available': ('*', '*'), 'conflict': (high, low)}
+        main = self.bam('main', [(name, 0, 'rna', 1, 60, '2S24M', '*', 0, 0, read, q[0], 'AS:i:48')
+                                 for name, q in cases.items()], dictionary)
+        extra = self.bam('extra', [(name, 256, 'identical', 1, 60, '2S24M', '*', 0, 0, read, q[1], 'AS:i:48')
+                                   for name, q in cases.items()], dictionary)
+        for label, options in (('default', ()), ('disabled', ('--donor-quality-mode', 'none'))):
+            out = self.path/label
+            self.call('extract', '--sample-id', 'sample', '--bam', main, '--alternatives', extra,
+                      '--reference', self.reference, '--sites', sites, '--allow-ambiguous-acceptor', *options, '-o', out)
+            rows = {r['read_id']: r for r in tsv(out/'fusion_reads.tsv.gz')}
+            for name in ('primary_only', 'alternative_only', 'agreement'):
+                self.assertEqual((rows[name]['qc_status'], rows[name]['donor_quality_status'],
+                                  rows[name]['extracted_quality']), ('high_confidence', 'available', 'IJ'))
+            for name, status in (('none_available', 'missing'), ('conflict', 'conflicting')):
+                self.assertEqual((rows[name]['donor_quality_status'], rows[name]['extracted_quality']), (status, ''))
+                self.assertEqual(rows[name]['qc_status'], 'rejected' if label == 'default' else 'high_confidence')
+            if label == 'default':
+                self.assertEqual(rows['conflict']['qc_reason'], 'conflicting_donor_quality')
+
+    def test_aligned_only_reconciles_omitted_rows_and_input_denominators(self):
+        sites = self.path/'approved.tsv'
+        sites.write_text('reference_id\tstrand\tposition_5p\nrna\t+\t1\n')
+        read = 'GT'+self.seq[:24]
+        main = self.bam('main', [
+            ('mapped', 0, 'rna', 1, 60, '2S24M', '*', 0, 0, read, 'I'*26),
+            ('unmapped', 4, '*', 0, 0, '*', '*', 0, 0, read, 'I'*26),
+        ], ('rna', 'identical', 'different'))
+        out = self.path/'extracted'
+        self.call('extract', '--sample-id', 'sample', '--bam', main, '--reference', self.reference,
+                  '--sites', sites, '--complete-bam', '--aligned-only', '-o', out)
+        qc_path, methods_path = out/'qc.json', out/'methods.json'
+        original_qc = qc_path.read_text()
+        methods = json.loads(methods_path.read_text())
+        self.assertEqual(json.loads(original_qc)['omitted_unaligned_reads'], 1)
+        self.call('count', '--extraction', f'sample={out}', '-o', self.path/'valid')
+        for label, changes, message in (
+            ('input', {'counts': {'bam_reads': 3, 'rejected': 2}}, 'Trimmed-input denominator'),
+            ('rejected', {'counts': {'rejected': 2}}, '/rejected'),
+            ('omitted', {'omitted_unaligned_reads': 0}, 'Invalid omitted unaligned read count'),
+            ('reasons', {'candidate_rejections': {'short_donor': 1}}, 'candidate rejection reasons'),
+            ('legacy', {}, None),
+        ):
+            qc = json.loads(original_qc)
+            qc['counts'].update(changes.get('counts', {}))
+            qc.update({key: value for key, value in changes.items() if key != 'counts'})
+            if label == 'legacy':
+                del qc['omitted_unaligned_reads']
+            qc_path.write_text(json.dumps(qc))
+            methods['outputs_sha256']['qc.json'] = hashlib.sha256(qc_path.read_bytes()).hexdigest()
+            methods_path.write_text(json.dumps(methods))
+            result = self.call('count', '--extraction', f'sample={out}', '-o', self.path/label, ok=message is None)
+            if message:
+                self.assertIn(message, result.stderr)
+
     def test_alternative_only_alignment_survives_aligned_only_and_counts(self):
         reference = self.path/'rna.fa'
         reference.write_text(f'>rna\n{self.seq}\n')

@@ -20,6 +20,10 @@ QC_OPTIONS = (
     'contiguous_mapq', 'contiguous_coverage', 'contiguous_mismatch_fraction', 'keep_contiguous',
 )
 DONOR_QUALITY_MODES = ('minimum_per_base', 'expected_errors', 'none')
+CONTIGUOUS_MATCH = 'contiguous_match'
+NO_CONTIGUOUS_MATCH = 'no_contiguous_match'
+INSUFFICIENT_EVIDENCE = 'insufficient_evidence'
+NOT_ASSESSED = 'not_assessed'
 DEFAULT_DONOR_PHRED = 20
 PHRED_ERROR_PROBABILITIES = tuple(10 ** (-q / 10) for q in range(94))
 READ_FIELDS = (
@@ -32,7 +36,7 @@ READ_FIELDS = (
     'contiguous_alignment_status', 'contiguous_sources', 'qc_status', 'qc_reason',
     'alternative_placements',
 )
-READ_OUTPUT_FIELDS = (*READ_FIELDS, 'donor_expected_errors')
+READ_OUTPUT_FIELDS = (*READ_FIELDS, 'donor_expected_errors', 'donor_quality_status')
 
 
 def donor_quality_policy(parameters):
@@ -173,22 +177,47 @@ def inspect(record, primary, refs, strict):
 
 
 def contiguous(record, read_length, args):
-    if (not record.primary or not record.mapped or record.flag & 512
-            or record.mapq == 255 or record.mapq < args.contiguous_mapq or not read_length):
-        return False
+    if not record.primary or record.flag & 512:
+        return INSUFFICIENT_EVIDENCE
+    if not record.mapped:
+        return NO_CONTIGUOUS_MATCH
     try:
         ops = cigar_ops(record.cigar)
     except ValueError:
-        return False
+        return INSUFFICIENT_EVIDENCE
     aligned = sum(n for n, op in ops if op in PAIRED_BASES)
+    if not aligned or any(op not in 'M=XS' for _, op in ops) or any(op == 'S' for _, op in ops[1:-1]):
+        return NO_CONTIGUOUS_MATCH
+    if not read_length or sum(n for n, _ in ops) != read_length:
+        return INSUFFICIENT_EVIDENCE
+    if aligned < args.contiguous_coverage * read_length:
+        return NO_CONTIGUOUS_MATCH
+    if record.mapq != 255 and record.mapq < args.contiguous_mapq:
+        return NO_CONTIGUOUS_MATCH
     nm = record.tags.get('NM')
     if nm is None and all(op in '=XS' for _, op in ops):
         nm = sum(n for n, op in ops if op == 'X')
-    return (aligned > 0 and all(op in 'M=XS' for _, op in ops)
-            and all(op != 'S' for _, op in ops[1:-1])
-            and sum(n for n, _ in ops) == read_length
-            and aligned >= args.contiguous_coverage * read_length
-            and nm is not None and 0 <= nm <= args.contiguous_mismatch_fraction * aligned)
+    if nm is not None and 0 <= nm <= aligned and nm > args.contiguous_mismatch_fraction * aligned:
+        return NO_CONTIGUOUS_MATCH
+    if record.mapq == 255 or nm is None or not 0 <= nm <= aligned:
+        return INSUFFICIENT_EVIDENCE
+    return CONTIGUOUS_MATCH
+
+
+def donor_quality(records, sequence):
+    qualities = set()
+    for record in records:
+        if (record.flag & (512 | 2048) or 'H' in record.cigar or record.seq == '*'
+                or record.qual == '*' or len(record.qual) != len(record.seq)):
+            continue
+        if record.original_sequence.startswith(sequence):
+            qual = record.qual[::-1] if record.reverse else record.qual
+            donor_qual = qual[:len(sequence)]
+            if all(33 <= ord(base) <= 126 for base in donor_qual):
+                qualities.add(donor_qual)
+    if len(qualities) == 1:
+        return qualities.pop(), 'available'
+    return None, 'conflicting' if qualities else 'missing'
 
 
 def base_failures(hit, args):
@@ -212,7 +241,10 @@ def base_failures(hit, args):
 
 
 def select_placements(records, primary, extras):
-    mapped = [record for record in [*records, *extras] if record.mapped and not record.flag & 2048]
+    # Keep the QC-failed primary for the candidate audit, while preventing QC-failed
+    # alternate records in either stream from affecting placement selection.
+    mapped = [record for record in chain(records, extras) if record.mapped
+              and not record.flag & 2048 and (record is primary or not record.flag & 512)]
     if not mapped:
         return [], False
     if len(mapped) == 1 and mapped[0] is primary:
@@ -273,7 +305,7 @@ def evaluate(records, primary, extras, refs, approved_sites, args):
     if failures:
         row['junction_status'] = ('imperfect' if any(h.junction(args.junction_length) == 'imperfect' for h in approved)
                                   else representative.junction(args.junction_length))
-    if any(r.flag & 2048 for r in records):
+    if any(r.flag & 2048 for r in chain(records, extras)):
         failures.append('supplementary_alignment')
     if primary.flag & 512:
         failures.append('alignment_qc_failed')
@@ -294,19 +326,23 @@ def evaluate(records, primary, extras, refs, approved_sites, args):
             failures.append('low_or_unavailable_mapq')
     row['anchor_qualified'] = int(not failures)
     if seq:
-        quality = tuple(ord(base)-33 for base in representative.extracted_quality or '')
-        if quality and all(0 <= q < len(PHRED_ERROR_PROBABILITIES) for q in quality):
+        qual, quality_status = donor_quality(chain(records, extras), seq)
+        quality = tuple(ord(base)-33 for base in qual or '')
+        if quality:
             phred = min(quality)
             errors = math.fsum(PHRED_ERROR_PROBABILITIES[q] for q in quality)
         else:
             phred = errors = None
-        row.update(donor_min_phred=phred, donor_expected_errors=errors)
+        row.update(extracted_quality=qual, donor_quality_status=quality_status,
+                   donor_min_phred=phred, donor_expected_errors=errors)
         if len(seq) < args.min_donor_length:
             failures.append('short_donor')
         if not BASES.issuperset(seq):
             failures.append('ambiguous_donor_bases')
         mode = getattr(args, 'donor_quality_mode', 'minimum_per_base')
-        if mode == 'minimum_per_base' and (phred is None or phred < args.min_donor_phred):
+        if mode != 'none' and quality_status == 'conflicting':
+            failures.append('conflicting_donor_quality')
+        elif mode == 'minimum_per_base' and (phred is None or phred < args.min_donor_phred):
             failures.append('low_or_missing_donor_quality')
         elif mode == 'expected_errors':
             if errors is None:
@@ -381,26 +417,37 @@ def scan(args, refs, approved_sites, sources, writer, qc):
         primary = primary_records[0]
         extras = alternatives.lookup(read_id) if alternatives else []
         full_sequence = '*' if 'H' in primary.cigar else primary.original_sequence
-        for record in [*records, *extras]:
-            if record.seq != '*' and full_sequence != '*' and 'H' not in record.cigar:
-                if record.original_sequence != full_sequence:
+        for record in chain(records, extras):
+            if record.seq != '*' and 'H' not in record.cigar:
+                original_sequence = record.original_sequence
+                if full_sequence != '*' and original_sequence != full_sequence:
                     raise ValueError(f'Alignments disagree on original read sequence: {read_id}')
+                full_sequence = original_sequence
         row, failures = evaluate(records, primary, extras, refs, approved_sites, args)
-        matches = []
+        matches, ordinary_statuses = [], []
         for (label, _), source in zip(args.ordinary_bam, ordinary):
             others = source.lookup(read_id)
             other_primary = [record for record in others if record.primary]
             if len(other_primary) > 1:
                 raise ValueError(f'Duplicate ordinary primary read: {label}/{read_id}')
+            status = INSUFFICIENT_EVIDENCE
             for record in other_primary:
                 if (full_sequence != '*' and record.seq != '*' and 'H' not in record.cigar
                         and full_sequence != record.original_sequence):
                     raise ValueError(f'Ordinary BAM sequence disagrees with local read: {label}/{read_id}')
-                if contiguous(record, len(full_sequence) if full_sequence != '*' else 0, args):
-                    matches.append(label)
-        status = 'not_assessed'
-        if ordinary:
-            status = 'contiguous_match' if matches else 'no_contiguous_match'
+                read_length = len(full_sequence) if full_sequence != '*' else 0
+                if not read_length and record.seq != '*' and 'H' not in record.cigar:
+                    read_length = len(record.seq)
+                status = contiguous(record, read_length, args)
+            ordinary_statuses.append(status)
+            if status == CONTIGUOUS_MATCH:
+                matches.append(label)
+        if matches:
+            status = CONTIGUOUS_MATCH
+        elif INSUFFICIENT_EVIDENCE in ordinary_statuses:
+            status = INSUFFICIENT_EVIDENCE
+        else:
+            status = NO_CONTIGUOUS_MATCH if ordinary else NOT_ASSESSED
         counts['high_confidence_before_contiguous'] += row['candidate'] and not failures
         if matches and row['candidate']:
             counts['contiguous_candidates'] += 1
@@ -436,6 +483,7 @@ def scan(args, refs, approved_sites, sources, writer, qc):
             raise ValueError(f'Ordinary BAM has read names absent from complete local BAM: {label}')
         qc['ordinary_bams'][label].update(shared_names=source.matched, ordinary_only_names=source.unmatched)
     qc['counts'] = dict(counts)
+    qc['omitted_unaligned_reads'] = counts['bam_reads'] - counts['aligned'] if args.aligned_only else 0
     qc['candidate_rejections'] = dict(reasons)
 
 
@@ -464,6 +512,7 @@ def run(args):
             raise ValueError('No approved acceptor sites')
         qc = {'sample_id': args.sample_id, 'complete_bam': bool(metadata or args.complete_bam),
               'unrestricted_sites': bool(approved[1]), 'aligned_only': args.aligned_only,
+              'classification_policy_version': 2,
               'donor_quality_policy': quality_policy,
               'ordinary_bams': {label: {'compatibility': value} for label, value in compatibility.items()}}
         with tempfile.TemporaryDirectory(dir=out) as directory, ExitStack() as stack:
