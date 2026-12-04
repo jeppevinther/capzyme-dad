@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- Applied supplementary and alternate QC-failure handling consistently across fusion BAM inputs.
+- Distinguished incomplete ordinary-alignment evidence from a negative comparison and reconciled donor qualities across eligible records for the same read.
+- Validated aligned-only ledger omissions, trimmed-read denominators and candidate rejection totals during fusion counting.
+- Documented the fusion input and output contracts and added an executable artificial-data example.
+
 ## 0.3.0
 
 - Added standalone IGV Web App session export from saved BigWigs, with read-only

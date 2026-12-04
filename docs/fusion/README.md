@@ -14,29 +14,47 @@ From the source checkout, with the standard environment active:
 python examples/fusion/benchmark.py /tmp/capzyme-fusion-example
 ```
 
-This generates deterministic artificial references, a FASTQ, a separate ordinary BAM and labeled truth, then runs each stage. Use `--full` for the scoring and extraction threshold sweep or `--generate-only` to prepare just the inputs. Choose a fresh path for each run. The example below uses the files from `--generate-only`.
+This generates deterministic artificial references, a FASTQ, a separate ordinary BAM and labeled truth, then runs each stage. Use `--full` for the scoring and extraction threshold sweep or `--generate-only` to prepare just the inputs. Choose a fresh path for each run. The self-contained example below uses two artificial reads. One starts at the acceptor and the other has a synthetic 5′ extension.
 
 ```bash
-work=/tmp/capzyme-fusion-manual
-python examples/fusion/benchmark.py "$work" --generate-only
+work=$(mktemp -d "${TMPDIR:-/tmp}/capzyme-fusion-manual.XXXXXX")
+python - "$work" <<'PY'
+from pathlib import Path
+import sys
 
-capzyme fusion sites --reference "$work/acceptors.fa" --ids "$work/acceptors.ids" \
-  --mode user --site-table "$work/sites.tsv" -o "$work/prepared"
+work = Path(sys.argv[1])
+acceptor = 'AGCATGTCAGTTCACGTCAGCAATGTCCTAGCGGTACGTGCTAATCGTACGAAGTTCGACCGT'
+donor = 'GGTTACCCATGGAACGTC'
+(work/'source.fa').write_text(f'>artificial_acceptor\n{acceptor}\n')
+(work/'donors.fa').write_text(f'>artificial_donor\n{donor}\n')
+reads = {'anchor_only': acceptor[:36], 'with_extension': donor + acceptor[:36]}
+(work/'reads.fq').write_text(''.join(f'@{name}\n{seq}\n+\n{"I"*len(seq)}\n' for name, seq in reads.items()))
+PY
+
+capzyme fusion sites --reference "$work/source.fa" --all-references -o "$work/prepared"
 bowtie2-build "$work/prepared/acceptors.fa" "$work/idx"
 capzyme fusion align --sample-id fixture --fastq "$work/reads.fq" \
-  --reference "$work/prepared/acceptors.fa" --index "$work/idx" \
-  --threads 2 --both-strands -o "$work/aligned"
-samtools view -bo "$work/ordinary.bam" "$work/ordinary.sam"
+  --reference "$work/prepared/acceptors.fa" --index "$work/idx" -o "$work/aligned"
 capzyme fusion extract --sample-id fixture --bam "$work/aligned/alignments.bam" \
   --reference "$work/prepared/acceptors.fa" --sites "$work/prepared/acceptor_sites.tsv" \
-  --ordinary-bam "RNA=$work/ordinary.bam" -o "$work/extracted"
+  -o "$work/extracted"
 capzyme fusion count --extraction "fixture=$work/extracted" -o "$work/counts"
+cat "$work/counts/donor_counts.tsv"  # one read for GGTTACCCATGGAACGTC
 capzyme fusion map --counts "$work/counts/donor_counts.tsv" \
   --reference "$work/donors.fa" --search-id example -o "$work/mapped"
 capzyme fusion report --count-dir "$work/counts" --map-dir "$work/mapped" -o "$work/report"
 ```
 
 Each command has its own `--help`. Supply a fresh output directory outside the checkout. Every completed stage writes `methods.json` with its parameters, file hashes, software versions where relevant, elapsed time and exit status. Native commands and their statuses are logged. Record the command and version for external tools such as `bowtie2-build`. A failed stage retains its logs and reports failure in `methods.json`. Resume from the last completed stage using a fresh directory for the retry.
+
+| Command | Required inputs in addition to `-o` | Optional or mode-specific inputs |
+| --- | --- | --- |
+| `sites` | `--reference` source RNA FASTA and either `--ids` or `--all-references` | `--mode user` requires `--site-table`. `--mode counts` requires `--matrix` and accepts sample and support settings. Unrestricted mode can include both strands. |
+| `align` | `--fastq` complete trimmed single-end reads, `--reference` prepared FASTA, `--index` Bowtie2 prefix, `--sample-id` | Alignment score and seed settings, alternative-hit limit, both-strand search, CPU and sorting settings. |
+| `extract` | `--bam` local single-end alignments, `--reference` prepared FASTA, `--sites` approved sites TSV, `--sample-id` | Alternatives BAM, labeled ordinary BAMs, sample aliases, independent input count or complete-BAM assertion, ledger and filter settings. |
+| `count` | At least one `--extraction SAMPLE=DIR` containing `fusion_reads.tsv.gz`, `qc.json` and `methods.json` | Repeat `--extraction` to add samples in matrix-column order. |
+| `map` | `--counts` exact-sequence matrix, `--reference` donor search FASTA, `--search-id` | Population, exact or prefix mode, length and hit limits, strands, and placement export. `--start-mode user` requires `--donor-sites`. |
+| `report` | `--count-dir` from `count` | Repeat `--map-dir` for completed `map` outputs from those counts. |
 
 ## Prepare acceptor sites
 
@@ -53,9 +71,11 @@ Coordinates are one-based, inclusive and relative to the input FASTA. For revers
 
 ## Align and extract
 
-Start from the complete trimmed FASTQ. The local alignment can recover reads that received either a mapped or an unmapped classification in the ordinary workflow. Build a Bowtie2 index on the prepared FASTA. Fusion validates the index by reconstructing the indexed sequences and comparing them with the input reference, masking ambiguous reference symbols for this check as Bowtie2 does. The default search uses `--local --very-sensitive-local --norc` with `--score-min C,32,0` and a 15 nt seed. Score function, match bonus, mismatch and gap penalties, seed length, seed and thread budget are configurable. A second pass searches for up to eight reported alternative placements per read by default. The primary pass retains ordinary Bowtie2 MAPQ values. [Bowtie2 manual](https://bowtie-bio.sourceforge.net/bowtie2/manual.shtml)
+Start from the complete trimmed FASTQ. The local alignment can recover reads that received either a mapped or an unmapped classification in the ordinary workflow. `sites` writes `acceptors.fa` and `acceptor_sites.tsv`. Build the Bowtie2 index from that exact FASTA. The index searches the full sequences and does not encode approved sites. Give `extract` the same prepared FASTA and its companion TSV to enforce the allowed coordinates after local alignment. Fusion validates the index by reconstructing the indexed sequences and comparing them with the prepared FASTA, masking ambiguous reference symbols as Bowtie2 does. The default search uses `--local --very-sensitive-local --norc` with `--score-min C,32,0` and a 15 nt seed. Score function, match bonus, mismatch and gap penalties, seed length, seed and thread budget are configurable. A second pass searches for up to eight reported alternative placements per read by default. The primary pass retains ordinary Bowtie2 MAPQ values. [Bowtie2 manual](https://bowtie-bio.sourceforge.net/bowtie2/manual.shtml)
 
 Extraction also accepts an external single-end local BAM, including coordinate-sorted BAMs. The BAM dictionary must agree with the acceptor FASTA. The extraction thread budget applies to each sequential sort. The name join uses one BAM decoder per stream. Any sequence MD5 present in the dictionary is checked. External BAMs should include primary records and the best available secondary evidence. Use `--complete-bam` when the file includes every trimmed read, or `--input-read-count N` for an independently known denominator. For a partial BAM, aligned and assigned counts describe the observations in that BAM. An unstated total input count stays blank.
+
+For local BAMs, keep integer `AS` and `XS` tags when available. They rank placements and flag unresolved ties. Without `AS`, an unscored placement can remain a possible tie. Local `NM` is recorded for audit. The anchor mismatch check uses the read, CIGAR and prepared FASTA directly.
 
 | Quantity | Default and definition |
 | --- | --- |
@@ -71,19 +91,30 @@ Extraction also accepts an external single-end local BAM, including coordinate-s
 
 The highest observed alignment score is considered before approved-site filtering. An equally scored alignment that implies another donor sequence, or an unreconciled tie indicated by the primary alignment, leaves the junction ambiguous. Such reads retain an audit of the observed placements and have no assigned donor count. Ties at distinct approved sites that imply the same donor can enter global all-candidate counts once. They have no acceptor-resolved count. Their high-confidence use requires `--allow-ambiguous-acceptor`; this permits MAPQ to reflect the observed acceptor tie. A best-score set containing unapproved sites along with approved sites is excluded from counting. Bounded reporting and heuristic alignment limit which alternatives are visible even when a placement passes all checks.
 
+Both local BAM inputs exclude supplementary records (`0x800`) from placement selection. A supplementary record in either input disqualifies an otherwise eligible anchor. QC-failed alternate records (`0x200`) do not compete for placement. A QC-failed main primary can still contribute its candidate audit but cannot pass anchor qualification. Secondary alignments (`0x100`) can otherwise inform placement ambiguity. Duplicate marks (`0x400`) do not trigger deduplication.
+
 ### Ordinary BAMs
 
-Supply `--ordinary-bam RNA=PATH` or `--ordinary-bam genome=PATH` as available. The extractor uses a lexical read-name join with external SAMtools sorting as needed. Where sample metadata is present it must match the sample ID or an explicitly supplied `--ordinary-sample-alias`. Matching original read sequences are compared when present. Matching file and FASTQ hashes are checked when compatible provenance is available. A sequenced subset, such as a genome BAM aligned from ordinary RNA-unmapped reads, can provide evidence for only the reads it includes.
+Supply `--ordinary-bam RNA=PATH` or `--ordinary-bam genome=PATH` as available. Prefer the all-record **end-to-end** `alignments.bam` from the same trimmed library. It preserves unmapped primaries and records filtered out by conventional counting, so extraction can apply its own evidence criteria. This also means a qualifying primary on a decoy can supply positive evidence. An `accepted.bam` can supply positive evidence, but an absent read may have been filtered out. A sequential genome BAM from the RNA-unmapped subset can only assess the reads it includes. The extractor joins by read name, checks original read sequences when available and verifies compatible provenance hashes when present. If `@RG SM` is present, it must match the sample ID or an explicit `--ordinary-sample-alias`. Ordinary BAMs can use a different reference coordinate space from the acceptor BAM.
 
-A convincing alignment is a primary mapped record with available MAPQ ≥20, 100% read coverage by aligned bases and up to 5% mismatches, supported by the `NM` tag or explicit `=`/`X` operations. The policy excludes gaps, splicing and hard clipping. Use the three `--contiguous-*` thresholds to adjust it. Such candidates stay in all-candidate counts and are filtered from high confidence by default. Use `--keep-contiguous` to include them in high confidence when appropriate. `no_contiguous_match` means no qualifying record was found in the supplied sources. `not_assessed` indicates that the comparison was absent. Sample and acceptor summaries include the number that would pass before the contiguous filter, so its effect can be measured independently of anchor and donor thresholds.
+A convincing alignment is a QC-passing mapped primary with available MAPQ ≥20, 100% read coverage and up to 5% mismatches by default. An ordinary CIGAR with `M` needs an integer `NM:i` tag for mismatch evidence. Fully explicit `=`/`X` operations can supply the mismatch count when `NM` is absent. `AS`, `XS` and `MD` are not required and cannot substitute for `NM` with `M`. The policy excludes gaps, splicing and hard clipping. Use the three `--contiguous-*` thresholds to adjust it.
+
+| `contiguous_alignment_status` | Meaning |
+| --- | --- |
+| `contiguous_match` | At least one supplied BAM has a qualifying alignment. Such reads stay in all candidates and are excluded from high confidence unless `--keep-contiguous` is set. |
+| `no_contiguous_match` | Every supplied source has a primary that can be ruled out under the criteria, for example an explicitly unmapped primary or a mapped primary below the coverage threshold. |
+| `insufficient_evidence` | No source has a qualifying match and at least one source is inconclusive, for example because the primary is absent, MAPQ is unavailable or mismatch evidence is missing. This status adds no rejection filter. |
+| `not_assessed` | No ordinary BAM was supplied. |
 
 ### Verify reference boundaries for very short donors
 
 A reference missing its first templated base can turn a contiguous ordinary RNA into an apparent one-base donor. That call can pass every alignment-level quality check when the ordinary evidence lacks the correct boundary. The artificial reference-boundary regression holds the read fixed. It recovers the apparent base against the truncated reference, observes a contiguous read against the restored reference, and flags the truncated result when the restored alignment is supplied as ordinary evidence.
 
+Distal insertions and deletions remain possible outside the exact junction window. Their bases are reported in `anchor_indels` and contribute neither to anchor length nor to its paired-base mismatch fraction. There is no separate distal gap threshold.
+
 ### Select a donor-quality policy
 
-`fusion extract` accepts `--donor-quality-mode minimum_per_base` with `--min-donor-phred Q` (default Q20), `--donor-quality-mode expected_errors` with an explicit `--max-donor-expected-errors LIMIT`, and `--donor-quality-mode none`. The first two policies require valid Phred+33 qualities. The `none` policy accepts missing donor qualities and still applies the existing anchor, junction, donor sequence and ordinary-alignment checks. The observed donor strings and qualities are unchanged in every mode.
+`fusion extract` accepts `--donor-quality-mode minimum_per_base` with `--min-donor-phred Q` (default Q20), `--donor-quality-mode expected_errors` with an explicit `--max-donor-expected-errors LIMIT`, and `--donor-quality-mode none`. Eligible records from either local BAM can supply the donor qualities for the same read. Extraction compares the donor portions in original read orientation, ignoring missing copies and excluding QC-failed, supplementary and hard-clipped records as quality sources. If available valid donor strings agree, the shared qualities are used. With no valid source or conflicting qualities, the quality fields are blank and `donor_quality_status` distinguishes `missing` and `conflicting`. Conflicts are rejected as `conflicting_donor_quality` when quality filtering is active. Mode `none` skips the quality gate while retaining the quality audit and the other extraction checks.
 
 The `donor_expected_errors` audit field sums `10**(-Q/10)` over the donor bases when valid qualities are available. Extraction and count provenance record the selected mode and active threshold. Count matrices combine extractions with matching policies and recognize earlier per-base outputs. On a one-base donor, an expected-error limit of 0.5 accepts a Q4 base. Keep individual Phred evidence visible when interpreting a diagnostic nucleotide or an unmatched suffix.
 
@@ -91,7 +122,7 @@ Inspect the nucleotide immediately upstream of heavily used starts in independen
 
 ## Count, annotate and report
 
-Use `fusion count --extraction SAMPLE=DIR` once for each library in the desired column order. Counts across libraries use the exact observed strings. A combined matrix requires the same acceptor reference, approved sites and QC thresholds across libraries. There is no abundance threshold or annotation length cutoff for counting. Each library's QC separates anchor qualification from donor quality and contiguous filtering. Qualified anchor totals are the sum of qualifying reads with and without extensions. High-confidence candidates are a subset of qualifying reads with an extension. `high_confidence` describes the alignment and filtering outcome. A read can pass those checks when its 5′ boundary reflects an unrepresented mature RNA start, a contiguous precursor or a reference annotation difference. This distinction matters especially for single-nucleotide extensions. Per-reason counts can overlap. In a complete BAM, the QC read statuses sum to the number of trimmed reads. The `--aligned-only` option omits audit rows with no mapped record in either local alignment input while retaining the complete QC denominators. An alternative-only placement can contribute to the all-candidate matrix, and the existing placement filters still determine high confidence. Count reconciles ledger totals with extraction QC, including zero-observation statuses.
+Use `fusion count --extraction SAMPLE=DIR` once for each library in the desired column order. Counts across libraries use the exact observed strings. A combined matrix requires the same acceptor reference, approved sites and QC thresholds across libraries. There is no abundance threshold or annotation length cutoff for counting. Each library's QC separates anchor qualification from donor quality and contiguous filtering. Qualified anchor totals are the sum of qualifying reads with and without extensions. High-confidence candidates are a subset of qualifying reads with an extension. `high_confidence` describes the alignment and filtering outcome. A read can pass those checks when its 5′ boundary reflects an unrepresented mature RNA start, a contiguous precursor or a reference annotation difference. This distinction matters especially for single-nucleotide extensions. Per-reason counts can overlap. In a complete BAM, the QC read statuses sum to the number of trimmed reads. `--aligned-only` omits audit rows without a mapped record in either local input. Count reconciles them as unaligned rejections, checks the recorded `omitted_unaligned_reads` when available, and validates declared input totals. It can count valid earlier ledgers without the new fields. In an older aligned-only ledger, the number of omitted reads is inferred from its recorded BAM total. Without an independent input count, the original trimmed input total remains unknown for partial BAMs.
 
 Supply an uncollapsed donor search FASTA and choose a distinct `--search-id` for each search. Use the original count matrix again to run a different search.
 
@@ -126,7 +157,33 @@ All tables have a header. A blank field denotes missing or inapplicable data. TS
 | Report | `report.html` | Summaries and links to the complete companion TSVs. |
 | All | `methods.json`, `commands.log` | Recorded parameters, provenance, output hashes and native command logs. |
 
-Read-level booleans `aligned`, `approved`, `candidate` and `anchor_qualified` are 0/1. The read audit uses `high_confidence`, `no_extension` and `rejected` in `qc_status`. `qc_reason` lists comma-delimited filters. `alternative_placements` is a JSON array of `[reference_id, strand, position_5p, cigar, extracted_seq, alignment_score, error]` rows. Diagnostic metrics on ambiguous reads describe a representative placement; the accompanying array is the evidence for ambiguity.
+### Extraction ledger columns
+
+| Columns | Definition |
+| --- | --- |
+| `sample_id`, `read_id` | Sample and SAM query name. |
+| `aligned`, `approved`, `candidate`, `anchor_qualified` | 0/1 flags for any mapped local record, at least one approved top placement, a countable nonempty extension before QC and passage of anchor-level filters, respectively. |
+| `extracted_seq`, `extracted_length`, `extracted_quality` | Observed 5′ soft clip in original read orientation, its length and Phred+33 qualities. The quality field can be blank. For a qualified anchor without an extension the length is zero. |
+| `donor_min_phred`, `donor_expected_errors`, `donor_quality_status` | Minimum donor Phred, summed expected errors and `available`, `missing` or `conflicting`. Blank status means no donor-quality decision was made. |
+| `acceptor_id`, `acceptor_5p`, `acceptor_strand` | Reference ID, biological 5′ start and strand of the assigned placement. Ambiguous assignments leave these blank. |
+| `anchor_length`, `anchor_mismatches`, `anchor_indels`, `anchor_ambiguous_bases` | Paired bases, unequal paired bases, inserted and deleted bases, and paired positions with an ambiguous base. |
+| `junction_exact_length`, `junction_mismatches`, `junction_indels` | Exact prefix length, count of unequal or ambiguous paired bases in the strict junction window, and gap bases affecting that window. |
+| `cigar`, `mapq`, `alignment_score`, `edit_distance`, `clip_3p_length` | Alignment operations, SAM MAPQ, `AS` and `NM` when present, and the opposite soft-clip length. |
+| `acceptor_assignment_status`, `junction_status` | Placement outcome (`unique`, `unapproved`, `unmapped`, `ambiguous_acceptor`, `ambiguous_junction`) and junction evidence (`exact`, `imperfect`, `too_short`, `ambiguous`, `not_assessed`). |
+| `contiguous_alignment_status`, `contiguous_sources` | Ordinary evidence category and comma-delimited labels of positive sources. |
+| `qc_status`, `qc_reason` | `high_confidence`, `no_extension` or `rejected`, with comma-delimited filter reasons when applicable. |
+| `alternative_placements` | JSON array of `[reference_id, strand, position_5p, cigar, extracted_seq, alignment_score, error]` rows. The primary metrics can describe just one representative placement in an ambiguous call. |
+
+### Count table columns
+
+- `donor_counts.tsv` and `donor_counts_all.tsv` contain `sequence`, `length` and one integer read-count column per sample. `donor_acceptor_counts.tsv.gz` includes `sample_id`, `acceptor_id`, `acceptor_strand`, `acceptor_5p`, `sequence`, `length`, `all_candidates` and `high_confidence`. Reads with ambiguous acceptors can contribute to a sample matrix without a resolved site count.
+- `sample_counts.tsv`, `acceptor_counts.tsv` and `acceptor_totals.tsv` summarize counts by sample, by sample and site, and by sample and acceptor. `input_trimmed_reads` is the known pre-alignment denominator and `bam_reads` counts read names in the local primary stream. `aligned`, `approved`, `candidate`, `high_confidence` and `rejected` summarize the ledger. `anchored_without_extension` and `anchored_with_extension` partition qualified anchors. The sample field `ambiguous_acceptor` includes both acceptor and junction ambiguity. `distinct_all_candidates` and `distinct_high_confidence` count unique observed sequences in the applicable group.
+- `high_confidence_before_contiguous` counts reads that pass all filters other than the ordinary alignment filter. `contiguous_candidates` counts candidates with a positive match. `contiguous_assessed` counts candidates with positive or negative evidence and `contiguous_insufficient_evidence` counts candidates with an inconclusive comparison. `candidate_fraction` is `anchored_with_extension` divided by all qualified anchors. `high_confidence_fraction` uses the same denominator. `junction_assessed` counts reads with an approved placement and an exact, imperfect or too-short junction. `junction_mismatch` and `junction_indel` count reads with an approved placement and the corresponding event in the representative junction. The two junction rates divide those counts by `junction_assessed`. Fractions with zero denominators are blank.
+- `qc_rejections.tsv` gives `sample_id`, site fields, `reason` and `candidates`. `length_distribution.tsv` and `terminal_bases.tsv` have `scope`, `sample_id`, site fields, `population` and `length`. Length distributions add `measure` (`reads` or `distinct_sequences`) and `count`. Terminal composition adds `end`, `base` and `reads`. A sample-scope row has no assigned site.
+
+### Classification compatibility
+
+Classification policy version 2 appears in extraction QC and is carried into count QC. Reading an earlier extraction preserves its saved classifications. New extractions can differ when a supplementary or QC-failed record was present only in an alternate placement, when only some records provided qualities, or when valid donor qualities disagree. An inconclusive ordinary BAM comparison is now labeled separately and by itself leaves read acceptance unchanged. The legacy `no_contiguous_match` category included inconclusive reads, so compare `contiguous_assessed` across runs only when their evidence handling and source coverage are comparable.
 
 ### Example rows from the artificial benchmark
 
